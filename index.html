@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cycling Route Builder</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; height: 100vh; display: flex; flex-direction: column; background: #0f172a; }
+
+    #header {
+      background: #0f172a;
+      color: white;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-shrink: 0;
+      border-bottom: 1px solid #1e293b;
+      flex-wrap: wrap;
+    }
+
+    #header h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.3px; white-space: nowrap; }
+
+    #stats { display: flex; gap: 20px; align-items: center; }
+    .stat { text-align: center; }
+    .stat-value { font-size: 20px; font-weight: 800; color: #60a5fa; line-height: 1; }
+    .stat-label { font-size: 10px; color: #64748b; text-transform: uppercase; margin-top: 2px; }
+
+    #speed-control { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #94a3b8; }
+    #speed-input {
+      width: 48px; padding: 4px 6px; border-radius: 5px;
+      border: 1px solid #334155; background: #1e293b; color: white;
+      text-align: center; font-size: 13px;
+    }
+
+    #controls { display: flex; gap: 6px; margin-left: auto; }
+    button {
+      padding: 6px 13px; border: none; border-radius: 6px; cursor: pointer;
+      font-size: 12px; font-weight: 600; transition: opacity 0.15s, transform 0.1s;
+      white-space: nowrap;
+    }
+    button:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+    button:active:not(:disabled) { transform: translateY(0); }
+    button:disabled { opacity: 0.3; cursor: not-allowed; }
+
+    #btn-export { background: #3b82f6; color: white; }
+    #btn-undo   { background: #475569; color: white; }
+    #btn-clear  { background: #ef4444; color: white; }
+
+    #map-wrap { flex: 1; position: relative; overflow: hidden; }
+    #map { width: 100%; height: 100%; }
+
+    /* Context menu */
+    #ctx-menu {
+      position: fixed; z-index: 9999;
+      background: white; border-radius: 9px;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.25);
+      overflow: hidden; min-width: 170px;
+      display: none;
+    }
+    .ctx-item {
+      padding: 10px 15px; cursor: pointer; font-size: 13px;
+      display: flex; align-items: center; gap: 9px;
+      transition: background 0.12s; user-select: none;
+    }
+    .ctx-item:hover { background: #f1f5f9; }
+    .ctx-item.red { color: #ef4444; }
+    .ctx-sep { height: 1px; background: #e2e8f0; }
+    .ctx-icon { font-size: 15px; width: 18px; text-align: center; }
+
+    /* Hint toast */
+    #hint {
+      position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+      background: rgba(15,23,42,0.82); color: white; padding: 8px 18px;
+      border-radius: 20px; font-size: 13px; z-index: 600;
+      pointer-events: none; transition: opacity 0.4s; white-space: nowrap;
+      backdrop-filter: blur(6px);
+    }
+
+    /* Loading bar */
+    #loading {
+      position: absolute; top: 0; left: 0; right: 0; height: 3px;
+      background: #3b82f6; z-index: 700;
+      transform-origin: left; transition: transform 0.3s ease;
+      display: none;
+    }
+
+    /* Waypoint panel */
+    #wp-panel {
+      position: absolute; top: 12px; right: 12px;
+      background: rgba(15,23,42,0.88); color: white;
+      border-radius: 10px; padding: 12px; z-index: 500;
+      min-width: 150px; max-height: 280px; overflow-y: auto;
+      font-size: 12px; backdrop-filter: blur(8px);
+      display: none;
+      border: 1px solid #1e293b;
+    }
+    #wp-panel h3 { font-size: 10px; text-transform: uppercase; color: #64748b; margin-bottom: 8px; letter-spacing: 0.5px; }
+    .wp-row { display: flex; align-items: center; gap: 7px; padding: 3px 0; border-bottom: 1px solid #1e293b; }
+    .wp-row:last-child { border-bottom: none; }
+    .wp-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+
+<div id="header">
+  <h1>🚴 Cycling Route Builder</h1>
+
+  <div id="stats">
+    <div class="stat">
+      <div class="stat-value" id="stat-dist">—</div>
+      <div class="stat-label">km</div>
+    </div>
+    <div class="stat">
+      <div class="stat-value" id="stat-time">—</div>
+      <div class="stat-label">est. time</div>
+    </div>
+  </div>
+
+  <div id="speed-control">
+    <span>Speed</span>
+    <input type="number" id="speed-input" value="15" min="5" max="60" />
+    <span>km/h</span>
+  </div>
+
+  <div id="controls">
+    <button id="btn-undo" disabled>↩ Undo</button>
+    <button id="btn-export" disabled>⬇ GPX</button>
+    <button id="btn-clear" disabled>✕ Clear</button>
+  </div>
+</div>
+
+<div id="map-wrap">
+  <div id="map"></div>
+  <div id="loading"></div>
+  <div id="hint">Right-click anywhere to set start point</div>
+  <div id="wp-panel"><h3>Waypoints</h3><div id="wp-items"></div></div>
+</div>
+
+<div id="ctx-menu">
+  <div class="ctx-item" id="ctx-set-start"><span class="ctx-icon">🟢</span> Set Start</div>
+  <div class="ctx-item" id="ctx-add-point"><span class="ctx-icon">📍</span> Add Waypoint</div>
+  <div class="ctx-sep"></div>
+  <div class="ctx-item red" id="ctx-clear"><span class="ctx-icon">✕</span> Clear Route</div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ─── Map init ────────────────────────────────────────────────────────────────
+const map = L.map('map', { center: [-6.21, 106.85], zoom: 13 });
+
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  attribution: 'Tiles © Esri', maxZoom: 19
+}).addTo(map);
+
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom: 19, opacity: 0.95
+}).addTo(map);
+
+// ─── State ───────────────────────────────────────────────────────────────────
+let waypoints = [];   // { latlng, marker }
+let segments  = [];   // { polyline, coords:[LatLng], distKm } — index i = segment from wp[i] to wp[i+1]
+let ctxLatLng = null;
+let pendingRoutes = 0;
+
+// ─── Icons ───────────────────────────────────────────────────────────────────
+function mkIcon(color, label) {
+  const inner = label
+    ? `<div style="background:${color};color:white;width:22px;height:22px;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800">${label}</div>`
+    : `<div style="background:${color};width:14px;height:14px;border-radius:50%;border:2.5px solid white;box-shadow:0 2px 6px rgba(0,0,0,.5)"></div>`;
+  const size = label ? [22,22] : [14,14];
+  return L.divIcon({ html: inner, iconSize: size, iconAnchor: size.map(v=>v/2), className: '' });
+}
+
+// ─── Routing ─────────────────────────────────────────────────────────────────
+function showLoading(on) {
+  const el = document.getElementById('loading');
+  el.style.display = on ? 'block' : 'none';
+}
+
+async function fetchRoute(from, to) {
+  const url = `https://router.project-osrm.org/route/v1/driving/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
+  const res = await fetch(url);
+  const data = await res.json();
+  if (data.code !== 'Ok' || !data.routes.length) throw new Error(data.message || 'No route');
+  const route = data.routes[0];
+  const coords = route.geometry.coordinates.map(([lng, lat]) => L.latLng(lat, lng));
+  return { coords, distKm: route.distance / 1000 };
+}
+
+async function buildSegment(i) {
+  if (i < 0 || i >= waypoints.length - 1) return;
+  pendingRoutes++;
+  showLoading(true);
+  try {
+    const { coords, distKm } = await fetchRoute(waypoints[i].latlng, waypoints[i+1].latlng);
+    if (segments[i]?.polyline) map.removeLayer(segments[i].polyline);
+    const polyline = L.polyline(coords, { color: '#3b82f6', weight: 5, opacity: 0.9 }).addTo(map);
+    segments[i] = { polyline, coords, distKm };
+    recalcStats();
+    updateUI();
+  } catch(e) {
+    console.error('Route error:', e);
+  } finally {
+    pendingRoutes--;
+    if (pendingRoutes === 0) showLoading(false);
+  }
+}
+
+async function rebuildAround(idx) {
+  const tasks = [];
+  if (idx > 0) tasks.push(buildSegment(idx - 1));
+  if (idx < waypoints.length - 1) tasks.push(buildSegment(idx));
+  await Promise.all(tasks);
+}
+
+// ─── Waypoint management ─────────────────────────────────────────────────────
+async function addWaypoint(latlng) {
+  const idx = waypoints.length;
+  const isStart = idx === 0;
+  const icon = isStart ? mkIcon('#22c55e', null) : mkIcon('#3b82f6', idx);
+  const marker = L.marker(latlng, { icon, draggable: true }).addTo(map);
+
+  marker.on('dragend', async () => {
+    waypoints[idx].latlng = marker.getLatLng();
+    await rebuildAround(idx);
+    updateWaypointList();
+  });
+
+  waypoints.push({ latlng, marker });
+  if (waypoints.length > 1) await buildSegment(idx - 1);
+
+  updateUI();
+  updateHint();
+  updateWaypointList();
+}
+
+function undoLast() {
+  if (!waypoints.length) return;
+  const last = waypoints.pop();
+  map.removeLayer(last.marker);
+  const segIdx = waypoints.length; // was the last segment index
+  if (segments[segIdx]?.polyline) {
+    map.removeLayer(segments[segIdx].polyline);
+    segments[segIdx] = null;
+  }
+  recalcStats();
+  updateUI();
+  updateHint();
+  updateWaypointList();
+}
+
+function clearAll() {
+  waypoints.forEach(wp => map.removeLayer(wp.marker));
+  segments.forEach(s => s?.polyline && map.removeLayer(s.polyline));
+  waypoints = [];
+  segments = [];
+  document.getElementById('stat-dist').textContent = '—';
+  document.getElementById('stat-time').textContent = '—';
+  updateUI();
+  updateHint();
+  updateWaypointList();
+}
+
+// ─── Stats ───────────────────────────────────────────────────────────────────
+function recalcStats() {
+  const km = segments.reduce((s, seg) => s + (seg?.distKm ?? 0), 0);
+  if (km === 0) {
+    document.getElementById('stat-dist').textContent = '—';
+    document.getElementById('stat-time').textContent = '—';
+    return;
+  }
+  const speed = Math.max(1, parseFloat(document.getElementById('speed-input').value) || 15);
+  const hrs = km / speed;
+  const h = Math.floor(hrs), m = Math.round((hrs - h) * 60);
+  document.getElementById('stat-dist').textContent = km.toFixed(1);
+  document.getElementById('stat-time').textContent = h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+document.getElementById('speed-input').addEventListener('input', recalcStats);
+
+// ─── UI helpers ──────────────────────────────────────────────────────────────
+function updateUI() {
+  const hasWp  = waypoints.length > 0;
+  const hasSeg = segments.some(s => s);
+  document.getElementById('btn-clear').disabled  = !hasWp;
+  document.getElementById('btn-undo').disabled   = !hasWp;
+  document.getElementById('btn-export').disabled = !hasSeg;
+}
+
+let hintTimer;
+function updateHint() {
+  clearTimeout(hintTimer);
+  const el = document.getElementById('hint');
+  el.style.opacity = '1';
+  el.textContent = waypoints.length === 0
+    ? 'Right-click anywhere to set start point'
+    : 'Right-click to add waypoints • Drag markers to adjust';
+  hintTimer = setTimeout(() => el.style.opacity = '0', 3500);
+}
+
+function updateWaypointList() {
+  const panel = document.getElementById('wp-panel');
+  const items = document.getElementById('wp-items');
+  if (!waypoints.length) { panel.style.display = 'none'; return; }
+  panel.style.display = 'block';
+  items.innerHTML = waypoints.map((_, i) => {
+    const color = i === 0 ? '#22c55e' : '#3b82f6';
+    const label = i === 0 ? 'Start' : `Point ${i}`;
+    return `<div class="wp-row"><div class="wp-dot" style="background:${color}"></div><span>${label}</span></div>`;
+  }).join('');
+}
+
+// ─── Context menu ─────────────────────────────────────────────────────────────
+const ctxMenu = document.getElementById('ctx-menu');
+
+function showCtx(x, y) {
+  const hasWp = waypoints.length > 0;
+  document.getElementById('ctx-set-start').style.display = hasWp ? 'none' : 'flex';
+  document.getElementById('ctx-add-point').style.display = hasWp ? 'flex' : 'none';
+  ctxMenu.style.display = 'block';
+  ctxMenu.style.left = x + 'px';
+  ctxMenu.style.top  = y + 'px';
+  // Keep inside viewport
+  requestAnimationFrame(() => {
+    const r = ctxMenu.getBoundingClientRect();
+    if (r.right  > window.innerWidth)  ctxMenu.style.left = (x - r.width)  + 'px';
+    if (r.bottom > window.innerHeight) ctxMenu.style.top  = (y - r.height) + 'px';
+  });
+}
+
+function hideCtx() { ctxMenu.style.display = 'none'; }
+
+map.on('contextmenu', e => {
+  e.originalEvent.preventDefault();
+  ctxLatLng = e.latlng;
+  showCtx(e.originalEvent.clientX, e.originalEvent.clientY);
+});
+
+document.addEventListener('click', hideCtx);
+document.addEventListener('keydown', e => e.key === 'Escape' && hideCtx());
+
+document.getElementById('ctx-set-start').addEventListener('click', () => { clearAll(); addWaypoint(ctxLatLng); });
+document.getElementById('ctx-add-point').addEventListener('click', () => addWaypoint(ctxLatLng));
+document.getElementById('ctx-clear').addEventListener('click', clearAll);
+
+// ─── Buttons ─────────────────────────────────────────────────────────────────
+document.getElementById('btn-undo').addEventListener('click', undoLast);
+document.getElementById('btn-clear').addEventListener('click', clearAll);
+
+document.getElementById('btn-export').addEventListener('click', () => {
+  const all = [];
+  segments.forEach((seg, i) => {
+    if (!seg) return;
+    const coords = i === 0 ? seg.coords : seg.coords.slice(1);
+    all.push(...coords);
+  });
+  if (!all.length) return;
+
+  const pts = all.map(ll =>
+    `      <trkpt lat="${ll.lat.toFixed(7)}" lon="${ll.lng.toFixed(7)}"></trkpt>`
+  ).join('\n');
+
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Cycling Route Builder"
+  xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <name>Cycling Route</name>
+    <time>${new Date().toISOString()}</time>
+  </metadata>
+  <trk>
+    <name>Cycling Route</name>
+    <trkseg>
+${pts}
+    </trkseg>
+  </trk>
+</gpx>`;
+
+  const a = Object.assign(document.createElement('a'), {
+    href: URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' })),
+    download: `route-${Date.now()}.gpx`
+  });
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+// ─── Geolocation ─────────────────────────────────────────────────────────────
+if (navigator.geolocation) {
+  navigator.geolocation.getCurrentPosition(
+    pos => map.setView([pos.coords.latitude, pos.coords.longitude], 14),
+    () => {} // silent fail, stay on Jakarta default
+  );
+}
+
+// Initial hint
+updateHint();
+</script>
+</body>
+</html>
